@@ -25,6 +25,7 @@ textarea{width:100%;min-height:190px;font:14px/1.5 Consolas,monospace}#text{flex
 #phonebox img{width:190px;border-radius:8px;display:block}#phonebox>div{flex:1;min-width:240px}#phoneurl{word-break:break-all;user-select:all}#phonebox ol{margin:8px 0;padding-left:20px}
 @media(max-width:600px){main{padding:12px 12px 40px}header{margin-bottom:8px}button{min-height:44px}input,select,textarea{font-size:16px;max-width:100%}#text{flex-basis:100%}label{flex-wrap:wrap}}
 .links{display:flex;gap:8px}#pocket{position:fixed;inset:0;z-index:9;background:#000;color:#555;display:flex;align-items:flex-end;justify-content:center;text-align:center;padding:40px;touch-action:none;user-select:none;-webkit-user-select:none}
+#emojis{gap:6px}#emojis button{font-size:20px;padding:4px 10px;line-height:1.4}
 </style></head><body><main>
 <header><h1>Glasses control panel</h1><span id="status" role="status">Starting…</span><span class="links"><button class="go" id="again" hidden>Reconnect</button><button class="go" id="link" hidden>Connect glasses</button><button id="unlink" hidden>Disconnect</button></span></header>
 <canvas id="c" width="1080" height="360" aria-label="36 by 12 LED preview"></canvas>
@@ -41,7 +42,7 @@ textarea{width:100%;min-height:190px;font:14px/1.5 Consolas,monospace}#text{flex
 <button role="tab" data-t="tpl">Templates</button><button role="tab" data-t="draw">Draw</button><button role="tab" data-t="textp">Text</button>
 <button role="tab" data-t="code">Code</button><button role="tab" data-t="built">Built-in</button></div>
 
-<section id="tpl"><div class="row"><span id="chosen" class="hint">Choose a design to play it on the glasses.</span><button id="edit" hidden>Customise it</button></div>
+<section id="tpl"><div class="row"><span id="chosen" class="hint">Choose a design to play it on the glasses.</span><span id="opts" class="row" style="margin:0" hidden></span><button id="edit" hidden>Customise it</button></div>
 <div id="gallery"></div></section>
 
 <section id="draw"><div class="row"><label>Colour <input id="col" type="color" value="#ff3030"></label>
@@ -56,7 +57,8 @@ textarea{width:100%;min-height:190px;font:14px/1.5 Consolas,monospace}#text{flex
 <label>Show <select id="tmove"><option value="still" selected>Whole phrase, still (automatic size)</option><option value="scroll">Scrolling</option></select></label>
 <label id="sizel" hidden>Size <select id="tsize"><option value="small">Small</option><option value="normal">Normal</option><option value="big" selected>Big</option></select></label>
 <label id="speedl" hidden>Speed <input id="tspeed" type="range" min="2" max="20" value="8"></label><button class="go" id="playt">Show text</button></div>
-<p class="hint">Whole phrase picks the biggest letters that fit, on one or two lines. Phrases too long for that are shown one screen at a time. Scrolling text is run by the glasses themselves, so the preview won't match its timing exactly.</p></section>
+<div class="row" id="emojis" role="group" aria-label="Add an emoji"></div>
+<p class="hint">Tap an emoji to add it where the cursor is. Emojis take the text colour. Whole phrase picks the biggest letters that fit, on one or two lines. Phrases too long for that are shown one screen at a time. Scrolling text is run by the glasses themselves, so the preview won't match its timing exactly.</p></section>
 
 <section id="code"><div class="row"><select id="ex" aria-label="Example"></select><button class="go" id="run">Run</button></div>
 <textarea id="src" spellcheck="false" aria-label="Pattern code"></textarea>
@@ -68,6 +70,8 @@ textarea{width:100%;min-height:190px;font:14px/1.5 Consolas,monospace}#text{flex
 </main><div id="pocket" hidden><p>Pocket mode. The glasses keep playing.<br>Double-tap to come back.</p></div><script>
 // Ready-made designs. Each has either code (run for every LED) or text (scrolled by the glasses).
 // bg (optional): the design's own background colour, used unless the panel's background is switched on.
+// options (optional): menus that swap the matching "const name = ...;" line in the code. The first choice is the default.
+// Colour menus also offer a colour picker.
 // Code gets: x 0-35, y 0-11, t seconds, hsv(h,s,v), art(rows,x,y) -> character or '.', rnd(n) -> 0..1
 const TEMPLATES = [
 {group:'Eyes',name:'Blinking eyes',code:`// two eyes that look around and blink
@@ -84,20 +88,29 @@ if (dx*dx/42 + dy*dy/20 > 1 || y < 1 + m * 0.4) return [0, 0, 0];
 const look = Math.round(Math.sin(t * 1.5) * 2);
 if (Math.abs(x - (x < 18 ? 10 : 25) - look) < 1.5 && y > 5 && y < 9) return [255, 200, 0];
 return [255, 0, 0];`},
-{group:'Eyes',name:'Angry eyes (storm)',bg:'#003c4b',code:`// a thundercloud in a bad mood: glaring eyes and a curved grin of lightning fangs
-const eye = [255, 120, 0], bolt = [255, 230, 0], gap = [30, 12, 0];
+{group:'Eyes',name:'Angry eyes (storm)',bg:'#003c4b',options:{
+eye:['Eyes',{Orange:'[255, 120, 0]',Gold:'[255, 200, 0]',Lime:'[140, 255, 0]',Cyan:'[0, 220, 255]',Blue:'[40, 90, 255]',Pink:'[255, 60, 170]'}],
+tooth:['Teeth',{Yellow:'[255, 230, 0]',White:'[255, 255, 255]',Orange:'[255, 130, 0]',Lime:'[140, 255, 0]',Cyan:'[0, 220, 255]',Pink:'[255, 60, 170]'}],
+teeth:['Teeth type',{Fangs:"'fangs'",Zigzag:"'zigzag'",Gappy:"'gappy'",Tusks:"'tusks'",Lightning:"'lightning'"}]},code:`// a thundercloud in a bad mood: glaring eyes and a curved grin
+const eye = [255, 120, 0];
+const tooth = [255, 230, 0];
+const teeth = 'fangs';                  // fangs, zigzag, gappy, tusks or lightning
+const gap = [30, 12, 0];
 const m = x < 18 ? x : 35 - x;          // mirrored: 0 = outside, 17 = nose
 const top = [4, 5, 6, 7, 7][m] ?? 8, bottom = [5, 7, 8, 9, 10][m] ?? 11;
-if (y >= top && y <= bottom) {          // pointed fangs with dark lines between them, flashing in turn
-  if (m % 4 == 0 || m % 4 != 2 && y == bottom && m > 3) return gap;
-  return Math.floor(m / 4) == Math.floor(t * 2) % 5 ? [255, 165, 0] : bolt;
+if (y >= top && y <= bottom) {
+  const zig = y - top == Math.abs(m % 6 - 3), n = Math.floor(m / 4);
+  const on = {
+    fangs: m % 4 != 0 && (m % 4 == 2 || y < bottom || m < 4),
+    zigzag: !zig,
+    gappy: m % 4 != 0 && (n % 2 ? y > bottom - 2 : y < top + 2),
+    tusks: m == 7 || (m == 6 || m == 8) && y > top + 1 || y == bottom && m % 3 == 1,
+    lightning: zig,
+  };
+  return on[teeth] ? tooth : gap;
 }
 const dx = m - 9, dy = y - 3;
-if (dx*dx/38 + dy*dy/11 > 1 || y < m * 0.32 - 1) {
-  const spark = ["..##", ".##.", "####", "..#.", ".#..", "#..."];      // lightning between the eyes
-  if (art(spark, x - 16, y) == '#') return t % 2 < 1.5 ? [150, 220, 255] : bolt;
-  return x % 5 == 1 && (y - Math.floor(t * 4) + x) % 6 == 0 ? [0, 120, 200] : [0, 0, 0];   // rain
-}
+if (dx*dx/38 + dy*dy/11 > 1 || y < m * 0.32 - 1) return [0, 0, 0];
 const look = Math.round(Math.sin(t * 1.5) * 2);
 return Math.abs(x - (x < 18 ? 9.5 : 25.5) - look) < 1.5 && y > 2 && y < 6 ? gap : eye;`},
 {group:'Eyes',name:'Happy eyes',code:`const dx = (x < 18 ? x - 8.5 : x - 26.5);
@@ -242,6 +255,22 @@ return y < top ? [0, 0, 0] : y == top ? [200, 240, 255] : [0, 60, 255];`},
 {group:'Messages',name:"Let's party",text:"LET'S PARTY!",color:'#30ff60',speed:12},
 {group:'Messages',name:'Cheers',text:'CHEERS!',color:'#ffb000',speed:8},
 {group:'Messages',name:'Do not disturb',text:'DO NOT DISTURB',color:'#ff3000',speed:8},
+];
+
+// Emojis for the Text page: [emoji, name, 11-row picture, 5-row picture for small text]. They take the text's colour.
+const EMOJI = [
+['❤️','heart','.##.....##./####...####/#####.#####/###########/###########/.#########./..#######../...#####.../....###..../.....#...../...........','.#.#./#####/#####/.###./..#..'],
+['⭐','star','.....#...../.....#...../....###..../....###..../###########/.#########./..#######../..#######../.####.####./.##.....##./##.......##','..#../#####/.###./.###./#...#'],
+['😀','smile','...#####.../..#######../.#########./###..#..###/###..#..###/###########/##.#####.##/###.###.###/.###...###./..#######../...#####...','.###./#.#.#/#####/#...#/.###.'],
+['😎','cool','...#####.../..#######../.#########./#.........#/##...#...##/###.###.###/###########/###.###.###/.###...###./..#######../...#####...','.###./#####/#...#/#####/.###.'],
+['🎵','music','...########/...########/...#......#/...#......#/...#......#/...#......#/...#......#/.###....###/####...####/####...####/.##.....##.','.####/.#..#/.#..#/##.##/##.##'],
+['🔥','fire','.....#...../....##...../....###..../...####.#../..#####.##./..########./.####.####./.###...###./.###...###./..###.###../...#####...','..#../.##.#/.####/##.##/.###.'],
+['⚡','lightning','......###../.....###.../....###..../...###...../..########./.....###.../....###..../...###...../..##......./.##......../.#.........','..##/.##./####/.##./##..'],
+['☀️','sun','.....#...../.#...#...#./..#.###.#../...#####.../..#######../###########/..#######../...#####.../..#.###.#../.#...#...#./.....#.....','#.#.#/.###./#####/.###./#.#.#'],
+['🌙','moon','...####..../..###....../.###......./.##......../###......../###......../###.......#/.###.....##/.#########./..#######../....###....','.##../##.../##.../##..#/.###.'],
+['❄️','snowflake','....#.#..../.#...#...#./..#..#..#../...#.#.#.../#...###...#/###########/#...###...#/...#.#.#.../..#..#..#../.#...#...#./....#.#....','#.#.#/.#.#./##.##/.#.#./#.#.#'],
+['👑','crown','.....#...../....###..../#...###...#/#...###...#/##.#####.##/###########/###########/.#########./.#########./.........../.#########.','#.#.#/#####/#####/...../#####'],
+['💀','skull','..#######../.#########./###########/##...#...##/##...#...##/##...#...##/#####.#####/.####.####./..#######../..#.#.#.#../..#.#.#.#..','.###./#.#.#/##.##/.###./.#.#.'],
 ];
 </script><script>
 // Direct Web Bluetooth link, used when the panel runs without the PC (for example in Bluefy on an iPhone).
@@ -558,7 +587,20 @@ function layout(s,size='normal',width=0){const o=SIZES[size],face='px Tahoma, sa
  return columns}
 const scroller=(cols,color,speed)=>t=>{const off=Math.floor(t*speed)%(cols.length+W)-W,f=blank();
  for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(cols[x+off]>>(H-1-y)&1)f[y*W+x]=color;return f};
-function playText(s,color,speed,size){want=null;const columns=layout(s||' ',size);play(1000/speed,scroller(columns,hex(color),speed),true);
+// inside the panel each emoji is one private character, so it can be measured and split like a letter
+const MARK=/[\uE000-\uE0FF]/,PICTURES={};
+EMOJI.forEach(([,,big],n)=>{const rows=big.split('/');PICTURES[String.fromCharCode(0xE000+n)]=[...rows[0]].map((_,x)=>rows.reduce((v,row)=>v<<1|(row[x]==='#'),0))});
+const encode=s=>{EMOJI.forEach(([e],n)=>{const bare=e.replace('\uFE0F','');s=s.replaceAll(bare+'\uFE0F',bare).replaceAll(bare,String.fromCharCode(0xE000+n))});return s};
+const trim=c=>{c=c.slice();while(c.length&&!c[0])c.shift();while(c.length&&!c.at(-1))c.pop();return c};
+// letters drawn by draw(), emojis from their own pictures, joined into one line
+function mixed(s,draw,space=4,picture=c=>PICTURES[c]){const out=[];
+ for(const part of s.split(/([\uE000-\uE0FF])/)){if(!part)continue;
+  if(MARK.test(part))out.push(...picture(part),0,0);
+  else{const word=part.trim();if(/^\s/.test(part))out.push(...Array(space).fill(0));if(word){out.push(...trim(draw(word)),0,0);if(/\s$/.test(part))out.push(...Array(space).fill(0))}}}
+ return trim(out)}
+function scrollColumns(s,size){s=encode(s);if(!MARK.test(s))return layout(s||' ',size);
+ return mixed(s,w=>layout(w,size),4,size==='small'?c=>tiny(c).map(v=>v<<3):undefined)}
+function playText(s,color,speed,size){want=null;const columns=scrollColumns(s,size);play(1000/speed,scroller(columns,hex(color),speed),true);
  say('Sending text…');lastText={type:'text',columns,color:color.slice(1),speed:speed*5};tell(lastText)}
 // ---- still text: the biggest lettering that shows the whole phrase at once
 const TINY={A:'###/#.#/###/#.#/#.#',B:'###/#.#/##./#.#/###','Ç':'###/#../###/.#./##.',C:'###/#../#../#../###',D:'##./#.#/#.#/#.#/##.',E:'###/#../##./#../###',F:'###/#../##./#../#..',
@@ -576,26 +618,29 @@ function tiny(s,wide){const out=[];
   const parts=[...ch.normalize('NFD')],rows=(TINY[ch]||TINY[parts[0]]||(/\p{Extended_Pictographic}/u.test(ch)?TINY[' ']:TINY['?'])).split('/');
   let cols=[...rows[0]].map((_,x)=>rows.reduce((v,row)=>v<<1|(row[x]==='#'),0));
   for(const m of parts.slice(1)){const a=MARKS[m];if(!a)continue;if(cols.length<3)cols=[0,...cols,0].slice(0,3);const at=(cols.length-3)>>1;a.forEach((v,x)=>{if(v)cols[at+x]|=32})}
-  if(wide&&parts[0]!==' ')cols=[cols[0],...cols,...(cols.length>1?[cols.at(-1)]:[])];
+  if(wide&&parts[0]!==' '&&!MARK.test(ch))cols=[cols[0],...cols,...(cols.length>1?[cols.at(-1)]:[])];
   out.push(...cols,0)}
  out.pop();return out}
+EMOJI.forEach(([,,,small],n)=>TINY[String.fromCharCode(0xE000+n)]=small);
 const LIMIT=35;
 const tall=cols=>cols.map(v=>{let o=v>>5&1;for(let b=4;b>=0;b--)o=o<<2|(v>>b&1)*3;return o<<1});
+// one line at full height, with full-size emojis where there is room
+const oneLine=(s,wide)=>{if(!MARK.test(s))return tall(tiny(s,wide));const c=mixed(s,w=>tall(tiny(w,wide)),2);return c.length<=LIMIT||tiny(s,wide).length>LIMIT?c:tall(tiny(s,wide))};
 const centre=cols=>Array(Math.max(0,(W-cols.length)>>1)).fill(0).concat(cols);
 const twoLines=(a,b)=>{a=centre(a);b=centre(b);return Array.from({length:W},(_,x)=>(a[x]||0)<<6|(b[x]||0))};
 function halves(words,wide){let best=null,size=LIMIT+1;
  for(let n=1;n<words.length;n++){const a=tiny(words.slice(0,n).join(' '),wide),b=tiny(words.slice(n).join(' '),wide),w=Math.max(a.length,b.length);if(w<size){size=w;best=[a,b]}}
  return best&&twoLines(...best)}
-function fitPhrase(s){const words=s.trim().split(/\s+/).filter(Boolean),all=words.join(' ');if(!all)return[[]];
- const big=layout(all,'big',34);if(big)return[centre(big)];
- let c=tiny(all,true);if(c.length<=LIMIT)return[centre(tall(c))];
+function fitPhrase(s){const words=encode(s).trim().split(/\s+/).filter(Boolean),all=words.join(' ');if(!all)return[[]];
+ const big=MARK.test(all)?mixed(all,w=>layout(w,'big'),3):layout(all,'big',34);if(big&&big.length<=W)return[centre(big)];
+ let c=oneLine(all,true);if(c.length<=LIMIT)return[centre(c)];
  c=halves(words,true);if(c)return[c];
- c=tiny(all,false);if(c.length<=LIMIT)return[centre(tall(c))];
+ c=oneLine(all,false);if(c.length<=LIMIT)return[centre(c)];
  c=halves(words,false);if(c)return[c];
  // still too long: split very long words, fill lines, and show two lines per page
  const pieces=[];for(let w of words){while(tiny(w).length>LIMIT){let n=w.length-1;while(tiny(w.slice(0,n)+'-').length>LIMIT)n--;pieces.push(w.slice(0,n)+'-');w=w.slice(n)}pieces.push(w)}
  const lines=[];for(const w of pieces){const last=lines.at(-1);if(last&&tiny(last+' '+w).length<=LIMIT)lines[lines.length-1]=last+' '+w;else lines.push(w)}
- const pages=[];for(let n=0;n<lines.length;n+=2)pages.push(lines[n+1]?twoLines(tiny(lines[n]),tiny(lines[n+1])):centre(tall(tiny(lines[n]))));
+ const pages=[];for(let n=0;n<lines.length;n+=2)pages.push(lines[n+1]?twoLines(tiny(lines[n]),tiny(lines[n+1])):centre(oneLine(lines[n])));
  return pages}
 const PAGE_SECONDS=2.5;
 function stillText(s,color){const c=hex(color),pages=fitPhrase(s).map(cols=>{const f=blank();
@@ -605,6 +650,10 @@ function stillText(s,color){const c=hex(color),pages=fitPhrase(s).map(cols=>{con
 $('playt').onclick=()=>$('tmove').value==='still'?stillText($('text').value,$('tcol').value)
  :playText($('text').value,$('tcol').value,+$('tspeed').value,$('tsize').value);
 $('text').onkeydown=e=>{if(e.key==='Enter')$('playt').click()};
+let caret=null;for(const e of['input','keyup','click','select'])$('text').addEventListener(e,()=>{caret=$('text').selectionStart});
+for(const [e,name] of EMOJI){const b=document.createElement('button');b.type='button';b.textContent=e;b.title=name;b.setAttribute('aria-label','Add '+name);$('emojis').append(b);
+ b.onclick=()=>{const t=$('text'),at=caret===null?t.value.length:Math.min(caret,t.value.length);if(t.value.length+e.length>t.maxLength)return say('The text is full.');
+  t.value=t.value.slice(0,at)+e+t.value.slice(at);caret=at+e.length}}
 $('tmove').onchange=()=>{$('speedl').hidden=$('sizel').hidden=$('tmove').value==='still'};
 
 // ---- code
@@ -622,19 +671,39 @@ $('run').onclick=()=>{let next;try{next=compile($('src').value)}catch(e){stop();
 
 // ---- templates
 let chosen=null;
-for(const d of TEMPLATES){d.next=d.code?compile(d.code):scroller(layout(d.text),hex(d.color),d.speed);
+// a design's own menus: each one swaps a line of its code
+const optKey=d=>'options:'+d.name;
+const isColour=choices=>Object.values(choices)[0][0]==='[',CUSTOM=/^#[0-9a-f]{6}$/;
+const channels=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)),toHex=a=>'#'+a.map(v=>Math.round(v).toString(16).padStart(2,'0')).join('');
+function setOptions(d,picked){d.picked={};for(const [k,[,choices]] of Object.entries(d.options)){let c=picked?.[k];
+  if(!(CUSTOM.test(c)&&isColour(choices))&&!Object.hasOwn(choices,c))c=null;
+  c??=Object.keys(choices)[0];d.picked[k]=c;const value=choices[c]||`[${channels(c).join(', ')}]`;
+  d.code=d.code.replace(new RegExp('const '+k+' = .*?;'),()=>`const ${k} = ${value};`)}
+ d.next=compile(d.code);EX[d.name]=d.code}
+function startDesign(d){if(d.text)playText(d.text,d.color,d.speed);else{play(66,d.next);look.bg=d.bg;player.design=d}}
+function showOptions(d){const box=$('opts');box.replaceChildren();box.hidden=!d.options;if(!d.options)return;
+ for(const [k,[label,choices]] of Object.entries(d.options)){const l=document.createElement('label'),s=document.createElement('select');for(const c in choices)s.add(new Option(c));
+  const own=CUSTOM.test(d.picked[k]),pen=document.createElement('input');pen.type='color';pen.hidden=!own;pen.setAttribute('aria-label',label+' custom colour');
+  if(isColour(choices))s.add(new Option('Custom'));
+  const start=choices[d.picked[k]];pen.value=own?d.picked[k]:isColour(choices)?toHex(JSON.parse(start)):'#000000';
+  s.value=own?'Custom':d.picked[k];l.append(label+' ',s,pen);box.append(l);
+  s.onchange=()=>{pen.hidden=s.value!=='Custom';if(pen.hidden&&isColour(choices))pen.value=toHex(JSON.parse(choices[s.value]));change(pen.hidden?s.value:pen.value)};
+  pen.oninput=()=>change(pen.value);
+  const change=v=>{const again=saved;setOptions(d,{...d.picked,[k]:v});try{localStorage.setItem(optKey(d),JSON.stringify(d.picked))}catch{}
+   if(saving)return;if(player&&player.design===d)player.next=d.next;else startDesign(d);if(again)say('Tap Save to glasses again to keep this change in the glasses.')}}}
+for(const d of TEMPLATES){if(d.options){let p;try{p=JSON.parse(localStorage.getItem(optKey(d)))}catch{}setOptions(d,p)}
+ d.next=d.code?compile(d.code):scroller(layout(d.text),hex(d.color),d.speed);
  let box=document.getElementById('g-'+d.group);
  if(!box){const h=document.createElement('h2');h.textContent=d.group;box=document.createElement('div');box.className='cards';box.id='g-'+d.group;$('gallery').append(h,box)}
  const card=d.card=document.createElement('button');card.className='card';card.setAttribute('aria-pressed','false');
  d.thumb=document.createElement('canvas');d.thumb.width=180;d.thumb.height=60;card.append(d.thumb,d.name);box.append(card);
- card.onclick=()=>{for(const o of TEMPLATES)o.card.setAttribute('aria-pressed',o===d);chosen=d;$('chosen').textContent=d.name;$('edit').hidden=false;
-  if(d.text)playText(d.text,d.color,d.speed);else{play(66,d.next);look.bg=d.bg}}}
+ card.onclick=()=>{for(const o of TEMPLATES)o.card.setAttribute('aria-pressed',o===d);chosen=d;$('chosen').textContent=d.name;$('edit').hidden=false;showOptions(d);startDesign(d)}}
 function thumbs(){if(tab!=='tpl'||document.hidden)return;const t=performance.now()/1000;
  for(const d of TEMPLATES){const r=d.thumb.getBoundingClientRect();if(r.bottom<0||r.top>innerHeight)continue;
-  const k=d.thumb.getContext('2d'),f=d.text?d.next(t):withBg(d.next(t),d.bg,false);k.fillStyle='#07080a';k.fillRect(0,0,180,60);
+  const k=d.thumb.getContext('2d'),f=d.text?d.next(t):withBg(d.next(t),d.bg||null,false);k.fillStyle='#07080a';k.fillRect(0,0,180,60);
   for(let i=0;i<N;i++)if(f[i]){k.fillStyle='#'+f[i].toString(16).padStart(6,'0');k.fillRect(i%W*5+.5,(i/W|0)*5+.5,4,4)}}}
 setInterval(thumbs,120);
-$('edit').onclick=()=>{if(chosen.text){$('text').value=chosen.text;$('tcol').value=chosen.color;$('tspeed').value=chosen.speed;$('tsize').value='normal';$('tmove').value='scroll';$('tmove').onchange();pick('textp')}
+$('edit').onclick=()=>{if(chosen.text){$('text').value=chosen.text;caret=null;$('tcol').value=chosen.color;$('tspeed').value=chosen.speed;$('tsize').value='normal';$('tmove').value='scroll';$('tmove').onchange();pick('textp')}
  else{$('ex').value=chosen.name;$('src').value=chosen.code;pick('code')}};
 
 // ---- background colour
