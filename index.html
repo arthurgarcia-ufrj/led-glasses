@@ -24,11 +24,13 @@ textarea{width:100%;min-height:190px;font:14px/1.5 Consolas,monospace}#text{flex
 #phonebox{display:flex;gap:18px;flex-wrap:wrap;align-items:center;background:var(--panel);border-radius:12px;padding:16px;margin:12px 0}
 #phonebox img{width:190px;border-radius:8px;display:block}#phonebox>div{flex:1;min-width:240px}#phoneurl{word-break:break-all;user-select:all}#phonebox ol{margin:8px 0;padding-left:20px}
 @media(max-width:600px){main{padding:12px 12px 40px}header{margin-bottom:8px}button{min-height:44px}input,select,textarea{font-size:16px;max-width:100%}#text{flex-basis:100%}label{flex-wrap:wrap}}
+.links{display:flex;gap:8px}#pocket{position:fixed;inset:0;z-index:9;background:#000;color:#555;display:flex;align-items:flex-end;justify-content:center;text-align:center;padding:40px;touch-action:none;user-select:none;-webkit-user-select:none}
 </style></head><body><main>
-<header><h1>Glasses control panel</h1><span id="status" role="status">Starting…</span><button class="go" id="link" hidden>Connect glasses</button></header>
+<header><h1>Glasses control panel</h1><span id="status" role="status">Starting…</span><span class="links"><button class="go" id="again" hidden>Reconnect</button><button class="go" id="link" hidden>Connect glasses</button><button id="unlink" hidden>Disconnect</button></span></header>
 <canvas id="c" width="1080" height="360" aria-label="36 by 12 LED preview"></canvas>
 <div class="row"><label>Brightness <input id="bright" type="range" min="1" max="100" value="30"></label>
 <button id="stop">Stop</button><button id="clear">All off</button><label><input id="fast" type="checkbox"> Fast (may lose dots)</label><button id="charging" aria-pressed="false">Battery icon: off</button><button id="phone" hidden aria-expanded="false">Use on iPhone</button><span id="msg"></span></div>
+<div class="row" id="party"><button class="go" id="save">Save to glasses</button><button id="replay">Play saved</button><button id="pocketb" hidden>Pocket mode</button></div>
 <div id="phonebox" hidden><img id="qr" alt="QR code that opens this panel on your phone" hidden><div>
 <div id="phoneoff"><b>Control the glasses from your iPhone</b><p class="hint">Your iPhone and this PC must be on the same Wi-Fi, and this app must stay open on the PC. If Windows asks about network access, choose Allow, including public networks.</p><button class="go" id="phoneon">Turn on phone access</button></div>
 <div id="phoneinfo" hidden><b>Scan this with the iPhone camera</b><ol><li>Tap the link that appears to open it in Safari.</li><li>To keep it as an app, tap Share, then Add to Home Screen.</li></ol>
@@ -62,7 +64,7 @@ textarea{width:100%;min-height:190px;font:14px/1.5 Consolas,monospace}#text{flex
 <section id="built"><div class="row"><label>Number <input id="num" type="number" min="0" max="40" value="1"></label>
 <button class="go" id="img">Show image</button><button class="go" id="ani">Play animation</button></div>
 <p class="hint">Designs stored in the glasses: about 20 images and 22 animations. The preview can't show these.</p></section>
-</main><script>
+</main><div id="pocket" hidden><p>Pocket mode. The glasses keep playing.<br>Double-tap to come back.</p></div><script>
 // Ready-made designs. Each has either code (run for every LED) or text (scrolled by the glasses).
 // Code gets: x 0-35, y 0-11, t seconds, hsv(h,s,v), art(rows,x,y) -> character or '.', rnd(n) -> 0..1
 const TEMPLATES = [
@@ -216,10 +218,10 @@ class BleLink {
     this.device = null; this.chars = null; this.replies = [];
     this.shown = null;                 // what is on the glasses in live-paint mode, or null outside it
     this.base = Array(432).fill(0); this.drawing = true;
-    this.level = 30; this.fast = false; this.job = Promise.resolve();
+    this.level = +BleLink.recall('level') || 30; this.fast = false; this.job = Promise.resolve();
     try { this.charging = localStorage.charging === '1'; } catch { this.charging = false; }
-    setTimeout(() => this.status('off', navigator.bluetooth
-      ? 'Tap Connect glasses' : 'This browser has no Bluetooth. On iPhone, open this page in the Bluefy app.'));
+    setTimeout(() => this.start());
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && this.wanted && !this.online) { this.wake?.(); this.keep(); } });
     setInterval(() => { if (this.charging && this.drawing && this.shown && this.online) this.queue(() => this.paint()); }, 350);
   }
   get online() { return !!(this.chars && this.device.gatt.connected); }
@@ -230,16 +232,47 @@ class BleLink {
   close() {}
 
   // ---- connection
+  async start() {
+    if (!navigator.bluetooth) return this.status('off', 'This browser has no Bluetooth. On iPhone, open this page in the Bluefy app.');
+    this.status('off', 'Tap Connect glasses');
+    try {     // browsers that remember allowed devices can reconnect without asking
+      const known = (await navigator.bluetooth.getDevices?.() || []).find(d => d.name?.startsWith('GLASSES'));
+      if (known && !this.device) { this.use(known); this.keep(); }
+    } catch { /* not supported */ }
+  }
+  use(device) {
+    if (device !== this.device) {
+      this.device?.gatt.disconnect();
+      this.chars = null;
+      device.addEventListener('gattserverdisconnected', () => {
+        if (device !== this.device) return;
+        this.chars = null; this.shown = null;
+        if (!this.wanted) this.status('off', 'Disconnected');
+        this.keep();
+      });
+    }
+    this.device = device; this.wanted = true;
+  }
   async choose() {
-    const device = await navigator.bluetooth.requestDevice({
-      filters: [{namePrefix: 'GLASSES'}], optionalServices: [BleLink.SERVICE]});
-    if (device !== this.device) device.addEventListener('gattserverdisconnected', () => this.lost());
-    this.device = device;
-    await this.open();
+    this.use(await navigator.bluetooth.requestDevice({
+      filters: [{namePrefix: 'GLASSES'}], optionalServices: [BleLink.SERVICE]}));
+    this.wake?.(); await this.keep();
+  }
+  retry() { this.wanted = true; this.wake?.(); this.keep(); }
+  disconnect() { this.wanted = false; this.device?.gatt.disconnect(); this.chars = null; this.status('off', 'Disconnected'); this.wake?.(); }
+  // keeps trying for as long as the page is open; waking the phone or tapping Reconnect tries at once
+  async keep() {
+    if (this.looping) return;
+    this.looping = true;
+    for (let n = 1; this.wanted && !this.online; n++) {
+      this.status('searching', n > 2 ? 'Still looking for the glasses. Make sure they are on; if so, switch them off and on.' : 'Connecting…');
+      try { await this.open(); } catch { this.chars = null; try { this.device.gatt.disconnect(); } catch { /* was not connected */ } }
+      if (this.wanted && !this.online) await Promise.race([wait(Math.min(5000, 1000 * n)), new Promise(r => { this.wake = r; })]);
+    }
+    this.looping = false;
   }
   async open() {
-    this.status('searching', 'Connecting…');
-    const server = await this.device.gatt.connect();
+    const server = await timed(this.device.gatt.connect(), 12000);
     const service = await server.getPrimaryService(BleLink.SERVICE);
     const get = end => service.getCharacteristic('d44bc439-abfd-45a2-b575-9254161296' + end);
     const chars = {cmd: await get('00'), upload: await get('0a'), paint: await get('0b'), notify: await get('01')};
@@ -248,29 +281,20 @@ class BleLink {
       this.replies.push(await BleLink.decode(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)));
     });
     await chars.notify.startNotifications();
-    this.chars = chars; this.shown = null; this.base = Array(432).fill(0); this.drawing = true;
+    const alone = !!BleLink.recall('alone');      // the glasses are playing something by themselves: don't paint over it
+    this.chars = chars; this.shown = null; this.base = Array(432).fill(0); this.drawing = !alone;
     await wait(300);
     await this.command('LIGHT', this.level);
-    if (this.charging) for (const end = Date.now() + 2500; Date.now() < end;) { await this.paint(); await wait(300); }
+    if (this.charging && !alone) for (const end = Date.now() + 2500; Date.now() < end;) { await this.paint(); await wait(300); }
     this.status('connected');
   }
-  async lost() {
-    if (this.retrying) return;
-    this.retrying = true; this.chars = null; this.shown = null;
-    for (let n = 0; n < 40 && !this.online; n++) {
-      this.status('searching', 'Connection lost. Switch the glasses on, or tap Connect glasses.');
-      await wait(3000);
-      try { await this.open(); } catch { /* still off or out of range */ }
-    }
-    this.retrying = false;
-    if (!this.online) this.status('off', 'Tap Connect glasses');
-  }
-
   // ---- packets
   async write(char, bytes, ack = true) {
-    const c = this.chars[char];
-    if (!ack && c.writeValueWithoutResponse) return c.writeValueWithoutResponse(bytes);
-    return c.writeValueWithResponse ? c.writeValueWithResponse(bytes) : c.writeValue(bytes);
+    const c = this.chars?.[char];
+    if (!c) throw new Error('Glasses are not connected.');
+    // the time limit stops a half-dead connection from blocking everything after it
+    return timed(!ack && c.writeValueWithoutResponse ? c.writeValueWithoutResponse(bytes)
+      : c.writeValueWithResponse ? c.writeValueWithResponse(bytes) : c.writeValue(bytes), 6000);
   }
   async command(op, ...args) {
     if (!this.online) throw new Error('Glasses are not connected.');
@@ -304,10 +328,47 @@ class BleLink {
   async leavePaint() { if (this.shown) { await this.command('SMVEW', 0); this.shown = null; await wait(200); } }
   async expect(word) {
     for (const end = Date.now() + 5000; !this.replies.includes(word); await wait(5)) {
-      if (this.replies.includes('ERROR')) throw new Error('The glasses rejected the text.');
+      if (this.replies.includes('ERROR')) throw new Error('The glasses rejected the upload.');
       if (Date.now() > end) throw new Error('The glasses did not answer. Try again.');
     }
     this.replies.length = 0;
+  }
+  async upload(data, head, size = 98) {
+    await this.command('DATS', data.length >> 8, data.length & 255, ...head);
+    await this.expect('DATSOK');
+    for (let k = 0; k * size < data.length; k++) {
+      const part = data.slice(k * size, k * size + size), packet = new Uint8Array(size + 2);
+      packet.set([part.length + 1, k, ...part]);
+      await this.write('upload', packet);
+      await this.expect('REOK');
+    }
+    await this.command('DATCP');
+    await this.expect('DATCPOK');
+  }
+  // store pictures in the glasses, which then loop them alone at about 2 per second
+  async slides(frames) {
+    await this.leavePaint();
+    for (const size of [98, 18]) try {      // the small size is for phones with small Bluetooth packets
+      this.replies.length = 0;
+      await this.command('MANY', frames.length, 1);
+      await this.expect('MANYOK');
+      for (let n = 0; n < frames.length; n++) {
+        await this.upload(BleLink.picture(frames[n]), [0, 72, 1], size);
+        this.emit({type: 'saving', n: n + 1, total: frames.length});
+      }
+      await this.command('MANCPOK');
+      await this.expect('MANCPOK');
+      await this.command('PLAY');
+      return;
+    } catch (e) { if (size === 18 || !this.online) throw e; await wait(1000); }
+  }
+  static picture(frame) {
+    const out = new Uint8Array(72 + 1296);
+    for (let x = 0; x < 36; x++) for (let y = 0; y < 12; y++) {
+      const c = frame[y * 36 + x];
+      if (c) { out[2 * x + (y >> 3)] |= 0x80 >> (y & 7); out.set([c >> 16 & 255, c >> 8 & 255, c & 255], 72 + (x * 12 + y) * 3); }
+    }
+    return out;
   }
   async text(m) {
     const bitmap = m.columns.flatMap(c => [c << 4 >> 8 & 255, c << 4 & 255]);
@@ -316,16 +377,7 @@ class BleLink {
     if (!m.columns.length || data.length > 98 * 255) throw new Error('Text is empty or too long.');
     await this.leavePaint();
     this.replies.length = 0;
-    await this.command('DATS', ...pair(data.length), ...pair(bitmap.length), 0);
-    await this.expect('DATSOK');
-    for (let k = 0; k * 98 < data.length; k++) {
-      const part = data.slice(k * 98, k * 98 + 98), packet = new Uint8Array(100);
-      packet.set([part.length + 1, k, ...part]);
-      await this.write('upload', packet);
-      await this.expect('REOK');
-    }
-    await this.command('DATCP');
-    await this.expect('DATCPOK');
+    await this.upload(data, [...pair(bitmap.length), 0]);
     await this.command('MODE', 3);
     await wait(150);
     await this.command('SPEED', Math.max(1, Math.min(100, Math.round(m.speed))));
@@ -340,11 +392,13 @@ class BleLink {
       const start = performance.now();
       this.base = m.pixels; this.drawing = true; await this.paint();
       this.emit({type: 'done', ms: Math.round(performance.now() - start)});
-    } else if (k === 'text') { this.drawing = false; await this.text(m); this.emit({type: 'texted'}); }
+    } else if (k === 'slides') { this.drawing = false; await this.slides(m.frames.slice(0, 12)); this.emit({type: 'saved'}); }
+    else if (k === 'play') { this.drawing = false; await this.leavePaint(); await this.command('PLAY'); }
+    else if (k === 'text') { this.drawing = false; await this.text(m); this.emit({type: 'texted'}); }
     else if (k === 'image' || k === 'animation') {
       this.drawing = false; await this.leavePaint(); await this.command(k === 'image' ? 'IMAG' : 'ANIM', m.value);
     } else if (k === 'brightness') {
-      this.level = Math.max(1, Math.min(100, m.value)); await this.command('LIGHT', this.level);
+      this.level = Math.max(1, Math.min(100, m.value)); BleLink.store('level', this.level); await this.command('LIGHT', this.level);
     } else if (k === 'fast') this.fast = !!m.value;
     else if (k === 'charging') {
       this.charging = !!m.value; try { localStorage.charging = this.charging ? '1' : '0'; } catch {}
@@ -372,12 +426,15 @@ class BleLink {
     return new TextDecoder().decode(plain.slice(1, 1 + Math.min(plain[0], 15)));
   }
 }
+BleLink.recall = k => { try { return localStorage.getItem(k); } catch { return null; } };
+BleLink.store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private browsing */ } };
 BleLink.SERVICE = '0000fff0-0000-1000-8000-00805f9b34fb';
 const wait = ms => new Promise(r => setTimeout(r, ms));
+const timed = (job, ms) => Promise.race([job, wait(ms).then(() => { throw new Error('The glasses did not answer.'); })]);
 </script><script>
 const $=id=>document.getElementById(id),W=36,H=12,N=W*H,blank=()=>Array(N).fill(0);
 const hex=s=>parseInt(s.slice(1),16);
-let frames=[blank()],cur=0,view=blank(),ws,busy=false,want=null,online=false,mine=false,lastText=null,note='',builtin=false,player=null,sentAt=0;
+let frames=[blank()],cur=0,view=blank(),ws,busy=false,want=null,online=false,mine=false,lastText=null,note='',builtin=false,saved=false,player=null,saving=null,sentAt=0;
 try{const s=JSON.parse(localStorage.frames);if(Array.isArray(s)&&s.length&&s.every(f=>f.length===N))frames=s}catch{}
 const save=()=>{try{localStorage.frames=JSON.stringify(frames)}catch{}};
 const say=s=>$('msg').textContent=s;
@@ -390,16 +447,19 @@ function connect(){ws=DIRECT?new BleLink():new WebSocket(`ws://${location.host}/
  ws.onmessage=e=>{const m=JSON.parse(e.data);
   if(m.type==='phone'){$('phone').hidden=false;$('qr').hidden=$('phoneinfo').hidden=!m.on;$('phoneoff').hidden=m.on;$('phoneurl').textContent=m.url;$('phoneerr').textContent=m.error;if(m.on)$('qr').src=m.qr}
   if(m.type==='status'){if(m.owned&&mine){mine=false;stop();say('Another open panel is now controlling the glasses')}const was=online;online=m.state==='connected';setIcon(m.charging);render();$('status').className=online?'on':'';
-   $('status').textContent=online?'Connected to '+m.name:DIRECT?m.detail:'Searching for the glasses… '+(m.detail||'');$('link').hidden=!DIRECT||online||!navigator.bluetooth;
-   if(online&&!was){busy=false;if(mine&&!builtin){const text=player&&player.local;tell(text?lastText:{type:'take'});if(!text)want=view;say('')}tell({type:'fast',value:$('fast').checked});pump()}}
+   $('status').textContent=online?'Connected to '+m.name:DIRECT?m.detail:'Searching for the glasses… '+(m.detail||'');if(DIRECT){$('again').hidden=online||!ws.device;$('unlink').hidden=!online;$('link').hidden=online||!navigator.bluetooth;$('link').textContent=ws.device?'Choose glasses':'Connect glasses'}
+   if(online&&!was){busy=false;if(mine&&saved)tell({type:'play'});else if(mine&&!builtin){const text=player&&player.local;tell(text?lastText:{type:'take'});if(!text)want=view;say('')}tell({type:'fast',value:$('fast').checked});pump()}}
   if(m.type==='done'){busy=false;if(player)say(note||`${m.ms} ms per frame`);pump()}
   if(m.type==='taken'){mine=busy=false;stop();say('Another open panel is now controlling the glasses')}
+  if(m.type==='saving')say(`Saving to the glasses: ${m.n} of ${m.total}`);
+  if(m.type==='saved'){busy=false;saved=true;saving=null;alone('saved');say('Saved. The glasses now play this by themselves'+(DIRECT?', so you can lock the phone.':'.'))}
   if(m.type==='texted')say('The glasses confirmed the text');
-  if(m.type==='error'){busy=false;say(!online&&mine&&!builtin?'Ready. This will appear when the glasses reconnect.':m.text)}};
+  if(m.type==='error'){busy=false;if(saving){const old=saving;saving=null;stop();take();player=old.player;show(old.view);return say('Not saved: '+m.text+' Tap Save to try again.')}say(!online&&mine&&!builtin?'Ready. This will appear when the glasses reconnect.':m.text)}};
  ws.onclose=()=>{online=busy=false;$('status').className='';$('status').textContent=$('phone').hidden?'Can\u2019t reach the PC. Check that the app is open there.':'Server stopped. Run start.bat again.';setTimeout(connect,2000)}}
 const tell=o=>{if(ws.readyState===1)ws.send(JSON.stringify(o))};
 // claim the glasses and blank them, so nothing from the previous design is left behind
-function take(){mine=true;builtin=false;want=null;tell({type:'take'})}
+function alone(on){if(DIRECT)BleLink.store('alone',on===true?'1':on||'')}
+function take(){mine=true;builtin=saved=false;alone(false);want=null;tell({type:'take'})}
 function pump(){if(!busy&&online&&want){busy=true;tell({type:'frame',pixels:want});want=null}}
 function show(f){view=f.slice();want=view;render();pump()}
 
@@ -411,14 +471,14 @@ function withIcon(f){if(!icon||builtin||player&&player.local)return f;f=f.slice(
  for(let x=26;x<35;x++)for(let y=6;y<H;y++)at(x,y,0);
  for(let x=27;x<33;x++)for(let y=7;y<11;y++)if(x===27||x===32||y===7||y===10)at(x,y,0xffffff);at(33,8,0xffffff);at(33,9,0xffffff);
  for(let x=28;x<28+Math.floor(performance.now()/700)%5;x++){at(x,8,0xff00);at(x,9,0xff00)}return f}
-function render(){const view=withIcon(shown());g.clearRect(0,0,1080,360);for(let i=0;i<N;i++){g.fillStyle=view[i]?'#'+view[i].toString(16).padStart(6,'0'):'#1c2026';
+function render(){if(!$('pocket').hidden)return;const view=withIcon(shown());g.clearRect(0,0,1080,360);for(let i=0;i<N;i++){g.fillStyle=view[i]?'#'+view[i].toString(16).padStart(6,'0'):'#1c2026';
  g.beginPath();g.arc(i%W*30+15,(i/W|0)*30+15,11,0,7);g.fill()}}
 
 // ---- playback: a worker timer keeps running when the tab is in the background
 const timer=new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),30)'])));
-timer.onmessage=()=>{if(!player||busy&&online&&!player.local)return;const now=performance.now();if(now-sentAt<player.every)return;sentAt=now;
- try{const f=player.next((now-player.start)/1000);if(player.local){view=f;render()}else show(f)}catch(e){stop();say('Code error: '+e.message)}};
-function play(every,next,local=false){if(local){mine=true;builtin=false}else take();player={every,next,start:performance.now(),local};note='';say('')}
+timer.onmessage=()=>{if(!player||busy&&online&&!player.local&&!player.preview)return;const now=performance.now();if(now-sentAt<player.every)return;sentAt=now;
+ try{const f=player.next((now-player.start)/1000);if(player.local||player.preview){view=f;render()}else show(f)}catch(e){stop();say('Code error: '+e.message)}};
+function play(every,next,local=false){if(local){mine=true;builtin=saved=false;alone(true)}else take();player={every,next,start:performance.now(),local};note='';say('')}
 function stop(){note='';player=null;want=null;say('')}
 
 // ---- draw
@@ -435,7 +495,7 @@ $('prev').onclick=()=>{cur=(cur+frames.length-1)%frames.length;edit()};
 $('next').onclick=()=>{cur=(cur+1)%frames.length;edit()};
 $('dup').onclick=()=>{frames.splice(cur+1,0,frames[cur].slice());cur++;save();edit()};
 $('del').onclick=()=>{frames.splice(cur,1);if(!frames.length)frames=[blank()];cur=Math.min(cur,frames.length-1);save();edit()};
-$('playf').onclick=()=>{const fps=Math.max(1,Math.min(15,+$('fps').value||4));play(1000/fps,t=>frames[Math.floor(t*fps)%frames.length])};
+$('playf').onclick=()=>{const fps=Math.max(1,Math.min(15,+$('fps').value||4));play(1000/fps,t=>frames[Math.floor(t*fps)%frames.length]);player.slides=frames.slice(0,12).map(f=>f.slice());if(frames.length>12)say('Save to glasses keeps the first 12 frames.')};
 
 // ---- text
 // text -> one 12-bit number per column. Big and small are fitted to the letters' real height, accents included.
@@ -499,7 +559,7 @@ function fitPhrase(s){const words=s.trim().split(/\s+/).filter(Boolean),all=word
 const PAGE_SECONDS=2.5;
 function stillText(s,color){const c=hex(color),pages=fitPhrase(s).map(cols=>{const f=blank();
   cols.forEach((v,x)=>{for(let y=0;y<H;y++)if(x<W&&v>>(H-1-y)&1)f[y*W+x]=c});return f});
- if(pages.length>1){play(100,t=>pages[Math.floor(t/PAGE_SECONDS)%pages.length]);say(`Too long for one screen: showing ${pages.length} screens in turn`);note=$('msg').textContent}
+ if(pages.length>1){play(100,t=>pages[Math.floor(t/PAGE_SECONDS)%pages.length]);player.slides=pages.slice(0,12).flatMap(p=>Array(Math.max(1,Math.min(5,Math.floor(12/pages.length)))).fill(p));say(`Too long for one screen: showing ${pages.length} screens in turn`);note=$('msg').textContent}
  else{take();stop();show(pages[0])}}
 $('playt').onclick=()=>$('tmove').value==='still'?stillText($('text').value,$('tcol').value)
  :playText($('text').value,$('tcol').value,+$('tspeed').value,$('tsize').value);
@@ -537,7 +597,7 @@ $('edit').onclick=()=>{if(chosen.text){$('text').value=chosen.text;$('tcol').val
  else{$('ex').value=chosen.name;$('src').value=chosen.code;pick('code')}};
 
 // ---- the rest
-const built=type=>()=>{stop();mine=builtin=true;view=blank();render();tell({type,value:Math.max(0,Math.min(255,+$('num').value||0))})};
+const built=type=>()=>{stop();mine=builtin=true;saved=false;alone(true);view=blank();render();tell({type,value:Math.max(0,Math.min(255,+$('num').value||0))})};
 $('img').onclick=built('image');$('ani').onclick=built('animation');
 $('bright').onchange=()=>tell({type:'brightness',value:+$('bright').value});
 $('stop').onclick=()=>{if(player&&player.local)$('clear').click();else stop()};
@@ -545,10 +605,35 @@ $('charging').onclick=()=>{setIcon(!icon);tell({type:'charging',value:icon});ren
 setInterval(()=>{if(icon)render()},350);
 $('phone').onclick=()=>{const b=$('phonebox');b.hidden=!b.hidden;$('phone').setAttribute('aria-expanded',!b.hidden)};
 $('phoneon').onclick=()=>tell({type:'phone',value:true});$('phonestop').onclick=()=>tell({type:'phone',value:false});
-$('link').onclick=async()=>{try{await ws.choose()}catch(e){if(e.name!=='NotFoundError')say('Could not connect: '+e.message);if(!online)$('status').textContent='Tap Connect glasses'}};
+// ---- party: animations that run without the phone, and a black screen for the pocket
+const same=(a,b)=>a.every((v,i)=>v===b[i]),gap=(a,b)=>a.reduce((n,v,i)=>n+(v!==b[i]),0);
+// the glasses show about 2 pictures a second, so sample the design twice a second and find where it loops best
+function slidesOf(next){const f=Array.from({length:26},(_,k)=>next(k*.5+.05).slice());
+ for(let n=1;n<=12;n++)if(f.slice(0,26-n).every((v,k)=>same(v,f[k+n])))return f.slice(0,n);
+ let best=12;for(let n=6;n<=12;n++)if(gap(f[n],f[0])+gap(f[n+1],f[1])<gap(f[best],f[0])+gap(f[best+1],f[1]))best=n;return f.slice(0,best)}
+let warned=false;
+$('save').onclick=()=>{if(player&&player.local)return say('Scrolling text already runs on the glasses by itself. You can lock the phone.');
+ if(saving)return;
+ if(builtin)return say(saved?'This is already saved in the glasses.':'Built-in designs already run on the glasses by themselves.');
+ if(!online)return say('Connect the glasses first.');
+ if(!player&&!view.some(v=>v))return say('Choose a design first.');
+ if(!warned){warned=true;return say('This replaces the DIY pictures stored in the glasses. Tap Save again to continue.')}
+ const list=player?player.slides||slidesOf(player.next):[view.slice()],last=view;saving={player,view};stop();mine=builtin=true;alone(true);say('Saving to the glasses…');
+ tell({type:'slides',frames:list});play2(list);view=last};
+// preview of what the glasses are playing; nothing is sent
+function play2(list){player={every:500,start:performance.now(),preview:true,next:t=>list[Math.floor(t*2)%list.length]}}
+$('replay').onclick=()=>{if(!online)return say('Connect the glasses first.');stop();mine=builtin=saved=true;alone('saved');tell({type:'play'});say('Playing what is saved in the glasses.')};
+$('pocketb').hidden=!DIRECT;let tapped=0;
+$('pocketb').onclick=()=>{$('pocket').hidden=false;tapped=0};
+$('pocket').onpointerup=()=>{const now=performance.now();if(now-tapped<450){$('pocket').hidden=true;render()}tapped=now};
+if(DIRECT){if(BleLink.recall('alone')==='saved')mine=builtin=saved=true;
+ $('again').onclick=()=>ws.retry();$('unlink').onclick=()=>ws.disconnect();$('bright').value=+BleLink.recall('level')||30;
+ // keep a copy of the page so it can open with a poor signal, where the browser allows it
+ if(location.protocol==='https:')navigator.serviceWorker?.register('sw.js').catch(()=>{})}
+$('link').onclick=async()=>{try{await ws.choose()}catch(e){if(e.name!=='NotFoundError')say('Could not connect: '+e.message);}};
 // a phone that goes to sleep stops sending animations, so keep the screen on while connected
 if(DIRECT){const awake=()=>{if(online&&!document.hidden)navigator.wakeLock?.request('screen').catch(()=>{})};document.addEventListener('visibilitychange',awake);setInterval(awake,20000)}
-$('fast').onchange=()=>tell({type:'fast',value:$('fast').checked});$('clear').onclick=()=>{stop();mine=true;builtin=false;view=blank();render();tell({type:'clear'})};
+$('fast').onchange=()=>tell({type:'fast',value:$('fast').checked});$('clear').onclick=()=>{stop();mine=true;builtin=saved=false;alone(false);view=blank();render();tell({type:'clear'})};
 let tab;function pick(t){tab=t;$('c').classList.toggle('drawing',t==='draw');for(const e of $('tabs').children){e.setAttribute('aria-selected',e.dataset.t===t);$(e.dataset.t).hidden=e.dataset.t!==t}}
 $('tabs').onclick=e=>{const t=e.target.dataset.t;if(t){pick(t);if(t==='draw')edit()}};
 $('fno').textContent=`Frame 1 of ${frames.length}`;view=frames[0].slice();pick('tpl');render();connect();
