@@ -30,6 +30,7 @@ textarea{width:100%;min-height:190px;font:14px/1.5 Consolas,monospace}#text{flex
 <canvas id="c" width="1080" height="360" aria-label="36 by 12 LED preview"></canvas>
 <div class="row"><label>Brightness <input id="bright" type="range" min="1" max="100" value="30"></label>
 <button id="stop">Stop</button><button id="clear">All off</button><label><input id="fast" type="checkbox"> Fast (may lose dots)</label><button id="charging" aria-pressed="false">Battery icon: off</button><button id="phone" hidden aria-expanded="false">Use on iPhone</button><span id="msg"></span></div>
+<div class="row"><label><input id="bgon" type="checkbox"> Background colour</label><input id="bg" type="color" value="#003060" aria-label="Background colour"></div>
 <div class="row" id="party"><button class="go" id="save">Save to glasses</button><button id="replay">Play saved</button><button id="pocketb" hidden>Pocket mode</button></div>
 <div id="phonebox" hidden><img id="qr" alt="QR code that opens this panel on your phone" hidden><div>
 <div id="phoneoff"><b>Control the glasses from your iPhone</b><p class="hint">Your iPhone and this PC must be on the same Wi-Fi, and this app must stay open on the PC. If Windows asks about network access, choose Allow, including public networks.</p><button class="go" id="phoneon">Turn on phone access</button></div>
@@ -66,6 +67,7 @@ textarea{width:100%;min-height:190px;font:14px/1.5 Consolas,monospace}#text{flex
 <p class="hint">Designs stored in the glasses: about 20 images and 22 animations. The preview can't show these.</p></section>
 </main><div id="pocket" hidden><p>Pocket mode. The glasses keep playing.<br>Double-tap to come back.</p></div><script>
 // Ready-made designs. Each has either code (run for every LED) or text (scrolled by the glasses).
+// bg (optional): the design's own background colour, used unless the panel's background is switched on.
 // Code gets: x 0-35, y 0-11, t seconds, hsv(h,s,v), art(rows,x,y) -> character or '.', rnd(n) -> 0..1
 const TEMPLATES = [
 {group:'Eyes',name:'Blinking eyes',code:`// two eyes that look around and blink
@@ -82,6 +84,22 @@ if (dx*dx/42 + dy*dy/20 > 1 || y < 1 + m * 0.4) return [0, 0, 0];
 const look = Math.round(Math.sin(t * 1.5) * 2);
 if (Math.abs(x - (x < 18 ? 10 : 25) - look) < 1.5 && y > 5 && y < 9) return [255, 200, 0];
 return [255, 0, 0];`},
+{group:'Eyes',name:'Angry eyes (storm)',bg:'#003c4b',code:`// a thundercloud in a bad mood: glaring eyes and a curved grin of lightning fangs
+const eye = [255, 120, 0], bolt = [255, 230, 0], gap = [30, 12, 0];
+const m = x < 18 ? x : 35 - x;          // mirrored: 0 = outside, 17 = nose
+const top = [4, 5, 6, 7, 7][m] ?? 8, bottom = [5, 7, 8, 9, 10][m] ?? 11;
+if (y >= top && y <= bottom) {          // pointed fangs with dark lines between them, flashing in turn
+  if (m % 4 == 0 || m % 4 != 2 && y == bottom && m > 3) return gap;
+  return Math.floor(m / 4) == Math.floor(t * 2) % 5 ? [255, 165, 0] : bolt;
+}
+const dx = m - 9, dy = y - 3;
+if (dx*dx/38 + dy*dy/11 > 1 || y < m * 0.32 - 1) {
+  const spark = ["..##", ".##.", "####", "..#.", ".#..", "#..."];      // lightning between the eyes
+  if (art(spark, x - 16, y) == '#') return t % 2 < 1.5 ? [150, 220, 255] : bolt;
+  return x % 5 == 1 && (y - Math.floor(t * 4) + x) % 6 == 0 ? [0, 120, 200] : [0, 0, 0];   // rain
+}
+const look = Math.round(Math.sin(t * 1.5) * 2);
+return Math.abs(x - (x < 18 ? 9.5 : 25.5) - look) < 1.5 && y > 2 && y < 6 ? gap : eye;`},
 {group:'Eyes',name:'Happy eyes',code:`const dx = (x < 18 ? x - 8.5 : x - 26.5);
 const hop = Math.floor(t * 2) % 2;
 const d = Math.hypot(dx, (y - 9 + hop) * 0.95);
@@ -118,14 +136,21 @@ return d < 2 ? [255, 0, 0] : [90, 0, 0];`},
 const head = Math.floor(t * (3 + 4 * rnd(x)) + 18 * rnd(x + 50)) % 18;
 const d = head - y;
 return d == 0 ? [200, 255, 200] : d > 0 && d < 5 ? [0, 170, 40] : [0, 0, 0];`},
-{group:'Sci-fi & games',name:'Dot muncher',code:`const p = Math.floor(t * 6) % 48 - 6, open = Math.floor(t * 3) % 2;
+{group:'Sci-fi & games',name:'Hungry fish',code:`// a coral fish gulping bubbles
+const p = Math.floor(t * 6) % 52 - 6, gulp = Math.floor(t * 3) % 2;
 const dx = x - p, dy = y - 5.5;
-if (Math.hypot(dx, dy) < 4.8) return open && dx > 0 && Math.abs(dy) < dx ? [0, 0, 0] : [255, 220, 0];
-return x > p && x % 5 == 2 && (y == 5 || y == 6) ? [255, 255, 255] : [0, 0, 0];`},
-{group:'Sci-fi & games',name:'Space aliens',code:`const a = ["..#.....#..","...#...#...","..#######..",".##.###.##.","###########","#.#######.#","#.#.....#.#","...##.##..."];
-const b = ["..#.....#..","#..#...#..#","#.#######.#","###.###.###","###########",".#########.","..#.....#..",".#.......#."];
+if (dx == 2 && y == 4) return [0, 0, 60];
+if (gulp && dx > 2 && y == 6) return [0, 0, 0];
+if (dx*dx/27 + dy*dy/13 < 1) return dx % 3 == 0 ? [255, 170, 60] : [255, 80, 60];
+if (dx <= -5 && dx > -9 && Math.abs(dy) < -dx - 3.5) return [255, 170, 60];
+return x > p + 4 && x % 6 == 3 && y == 6 - (x % 4) ? [90, 190, 255] : [0, 0, 0];`},
+{group:'Sci-fi & games',name:'Space aliens',code:`// one-eyed jelly visitors with a wobbly antenna
+const body = ["..#######..",".#########.",".###ooo###.",".###o#o###.",".###ooo###.",".#########."];
+const a = ["...#.......","....#......"].concat(body, ["..#..#..#.."]);
+const b = [".......#...","......#...."].concat(body, [".#...#...#."]);
 const step = Math.floor(t * 2), side = [0, 1, 2, 1][step % 4];
-return art(step % 2 ? a : b, (x < 18 ? x : x - 18) - 2 - side, y - 2) == '#' ? [0, 255, 60] : [0, 0, 0];`},
+const c = art(step % 2 ? a : b, (x < 18 ? x : x - 18) - 2 - side, y - 1);
+return c == '#' ? [255, 70, 190] : c == 'o' ? [255, 255, 255] : [0, 0, 0];`},
 {group:'Sci-fi & games',name:'Ping pong',code:`const zig = (v, n) => n - Math.abs(v % (2 * n) - n);
 const bx = 4 + Math.floor(zig(t * 9, 27)), by = 1 + Math.floor(zig(t * 5, 9));
 if (Math.abs(x - bx) < 1 && Math.abs(y - by) < 1) return [255, 255, 255];
@@ -197,6 +222,16 @@ return ray && d <= r && d >= r - 2 ? hsv(Math.floor(rnd(k + 3) * 6) / 6, 1, 1) :
 {group:'Nature & seasons',name:'Starry night',code:`const n = x * 12 + y;
 if (rnd(n) < 0.93) return [0, 0, 0];
 return Math.sin(t * (0.6 + rnd(n + 5)) + n) > -0.2 ? [255, 255, 180] : [0, 0, 0];`},
+{group:'Nature & seasons',name:'Boo buddies',code:`// two mint wisps with candle-flame tails; every few seconds they shout boo
+const body = ["....####....","..########..",".##########.",".##EE##EE##.",".##EE##EE##.","##C##MM##C##","#.###MM###.#","..########.."];
+const tails = [["...######...","....####....","....##......","...#........"],["...######...","....####....","......##....","........#..."]];
+const right = x > 17, lx = (right ? 35 - x : x) - 3, boo = t % 4 >= 3;
+const c = art(body.concat(tails[Math.floor(t * 2) % 2]), lx, y);
+if (c == '.') return [0, 0, 0];
+if (c == 'E') return t % 4 < 0.5 && y == 3 ? [110, 255, 200] : [0, 0, 0];
+if (c == 'C') return [255, 110, 0];
+if (c == 'M') return boo || y == 6 ? [255, 60, 120] : [110, 255, 200];
+return boo && (lx == 5 || lx == 6) && y == 7 ? [255, 60, 120] : [110, 255, 200];`},
 {group:'Nature & seasons',name:'Waves',code:`const top = 5 + Math.round(2 * Math.sin(x * 0.35 + Math.floor(t * 4) * 0.4));
 return y < top ? [0, 0, 0] : y == top ? [200, 240, 255] : [0, 60, 255];`},
 
@@ -434,7 +469,7 @@ const timed = (job, ms) => Promise.race([job, wait(ms).then(() => { throw new Er
 </script><script>
 const $=id=>document.getElementById(id),W=36,H=12,N=W*H,blank=()=>Array(N).fill(0);
 const hex=s=>parseInt(s.slice(1),16);
-let frames=[blank()],cur=0,view=blank(),ws,busy=false,want=null,online=false,mine=false,lastText=null,note='',builtin=false,saved=false,player=null,saving=null,sentAt=0;
+let frames=[blank()],cur=0,view=blank(),ws,busy=false,want=null,online=false,mine=false,lastText=null,note='',builtin=false,saved=false,player=null,saving=null,sentAt=0,look={};
 try{const s=JSON.parse(localStorage.frames);if(Array.isArray(s)&&s.length&&s.every(f=>f.length===N))frames=s}catch{}
 const save=()=>{try{localStorage.frames=JSON.stringify(frames)}catch{}};
 const say=s=>$('msg').textContent=s;
@@ -448,25 +483,31 @@ function connect(){ws=DIRECT?new BleLink():new WebSocket(`ws://${location.host}/
   if(m.type==='phone'){$('phone').hidden=false;$('qr').hidden=$('phoneinfo').hidden=!m.on;$('phoneoff').hidden=m.on;$('phoneurl').textContent=m.url;$('phoneerr').textContent=m.error;if(m.on)$('qr').src=m.qr}
   if(m.type==='status'){if(m.owned&&mine){mine=false;stop();say('Another open panel is now controlling the glasses')}const was=online;online=m.state==='connected';setIcon(m.charging);render();$('status').className=online?'on':'';
    $('status').textContent=online?'Connected to '+m.name:DIRECT?m.detail:'Searching for the glasses… '+(m.detail||'');if(DIRECT){$('again').hidden=online||!ws.device;$('unlink').hidden=!online;$('link').hidden=online||!navigator.bluetooth;$('link').textContent=ws.device?'Choose glasses':'Connect glasses'}
-   if(online&&!was){busy=false;if(mine&&saved)tell({type:'play'});else if(mine&&!builtin){const text=player&&player.local;tell(text?lastText:{type:'take'});if(!text)want=view;say('')}tell({type:'fast',value:$('fast').checked});pump()}}
+   if(online&&!was){busy=false;if(mine&&saved)tell({type:'play'});else if(mine&&!builtin){const text=player&&player.local;tell(text?lastText:{type:'take'});if(!text)want=shown();say('')}tell({type:'fast',value:$('fast').checked});pump()}}
   if(m.type==='done'){busy=false;if(player)say(note||`${m.ms} ms per frame`);pump()}
   if(m.type==='taken'){mine=busy=false;stop();say('Another open panel is now controlling the glasses')}
   if(m.type==='saving')say(`Saving to the glasses: ${m.n} of ${m.total}`);
   if(m.type==='saved'){busy=false;saved=true;saving=null;alone('saved');say('Saved. The glasses now play this by themselves'+(DIRECT?', so you can lock the phone.':'.'))}
   if(m.type==='texted')say('The glasses confirmed the text');
-  if(m.type==='error'){busy=false;if(saving){const old=saving;saving=null;stop();take();player=old.player;show(old.view);return say('Not saved: '+m.text+' Tap Save to try again.')}say(!online&&mine&&!builtin?'Ready. This will appear when the glasses reconnect.':m.text)}};
+  if(m.type==='error'){busy=false;if(saving){const old=saving;saving=null;stop();take();look=old.look;player=old.player;show(old.view);return say('Not saved: '+m.text+' Tap Save to try again.')}say(!online&&mine&&!builtin?'Ready. This will appear when the glasses reconnect.':m.text)}};
  ws.onclose=()=>{online=busy=false;$('status').className='';$('status').textContent=$('phone').hidden?'Can\u2019t reach the PC. Check that the app is open there.':'Server stopped. Run start.bat again.';setTimeout(connect,2000)}}
 const tell=o=>{if(ws.readyState===1)ws.send(JSON.stringify(o))};
 // claim the glasses and blank them, so nothing from the previous design is left behind
 function alone(on){if(DIRECT)BleLink.store('alone',on===true?'1':on||'')}
-function take(){mine=true;builtin=saved=false;alone(false);want=null;tell({type:'take'})}
+function take(){mine=true;builtin=saved=false;look={};alone(false);want=null;tell({type:'take'})}
 function pump(){if(!busy&&online&&want){busy=true;tell({type:'frame',pixels:want});want=null}}
-function show(f){view=f.slice();want=view;render();pump()}
+function show(f){view=f.slice();want=withBg(view);render();pump()}
+// colour the unlit LEDs around a design. Dark parts closed in by the design, such as pupils, stay dark; in text, every unlit LED is coloured
+function withBg(f,own=look.bg,all=look.text){const s=$('bgon').checked?$('bg').value:own,c=s?hex(s):0;if(!c)return f;
+ if(all)return f.map(v=>v||c);
+ const o=f.slice(),todo=[];for(let i=0;i<N;i++)if(i<W||i>=N-W||i%W===0||i%W===W-1)todo.push(i);
+ while(todo.length){const i=todo.pop();if(o[i])continue;o[i]=c;if(i%W)todo.push(i-1);if(i%W<W-1)todo.push(i+1);if(i>=W)todo.push(i-W);if(i<N-W)todo.push(i+W)}
+ return o}
 
 const g=$('c').getContext('2d');
 let icon=false;
 function setIcon(on){icon=on;$('charging').textContent='Battery icon: '+(on?'on':'off');$('charging').setAttribute('aria-pressed',on)}
-const shown=()=>view;
+const shown=()=>look.off||builtin||player&&player.local?view:withBg(view);
 function withIcon(f){if(!icon||builtin||player&&player.local)return f;f=f.slice();const at=(x,y,c)=>f[y*W+x]=c;
  for(let x=26;x<35;x++)for(let y=6;y<H;y++)at(x,y,0);
  for(let x=27;x<33;x++)for(let y=7;y<11;y++)if(x===27||x===32||y===7||y===10)at(x,y,0xffffff);at(33,8,0xffffff);at(33,9,0xffffff);
@@ -482,7 +523,7 @@ function play(every,next,local=false){if(local){mine=true;builtin=saved=false;al
 function stop(){note='';player=null;want=null;say('')}
 
 // ---- draw
-function edit(){if(player||!mine)take();stop();$('fno').textContent=`Frame ${cur+1} of ${frames.length}`;show(frames[cur])}
+function edit(){if(player||!mine)take();stop();look={};$('fno').textContent=`Frame ${cur+1} of ${frames.length}`;show(frames[cur])}
 let down=false;
 function dab(e){const r=$('c').getBoundingClientRect(),x=Math.floor((e.clientX-r.left)/r.width*W),y=Math.floor((e.clientY-r.top)/r.height*H);
  if(x<0||y<0||x>=W||y>=H)return;const v=$('erase').checked?0:hex($('col').value);frames[cur][y*W+x]=v;
@@ -559,8 +600,8 @@ function fitPhrase(s){const words=s.trim().split(/\s+/).filter(Boolean),all=word
 const PAGE_SECONDS=2.5;
 function stillText(s,color){const c=hex(color),pages=fitPhrase(s).map(cols=>{const f=blank();
   cols.forEach((v,x)=>{for(let y=0;y<H;y++)if(x<W&&v>>(H-1-y)&1)f[y*W+x]=c});return f});
- if(pages.length>1){play(100,t=>pages[Math.floor(t/PAGE_SECONDS)%pages.length]);player.slides=pages.slice(0,12).flatMap(p=>Array(Math.max(1,Math.min(5,Math.floor(12/pages.length)))).fill(p));say(`Too long for one screen: showing ${pages.length} screens in turn`);note=$('msg').textContent}
- else{take();stop();show(pages[0])}}
+ if(pages.length>1){play(100,t=>pages[Math.floor(t/PAGE_SECONDS)%pages.length]);look.text=true;player.slides=pages.slice(0,12).flatMap(p=>Array(Math.max(1,Math.min(5,Math.floor(12/pages.length)))).fill(p));say(`Too long for one screen: showing ${pages.length} screens in turn`);note=$('msg').textContent}
+ else{take();stop();look.text=true;show(pages[0])}}
 $('playt').onclick=()=>$('tmove').value==='still'?stillText($('text').value,$('tcol').value)
  :playText($('text').value,$('tcol').value,+$('tspeed').value,$('tsize').value);
 $('text').onkeydown=e=>{if(e.key==='Enter')$('playt').click()};
@@ -577,7 +618,7 @@ const rnd=n=>{const v=Math.sin(n*127.1+3.7)*43758.5453;return v-Math.floor(v)};
 const compile=src=>{const fn=new Function('x','y','t','hsv','art','rnd',src);
  return t=>{const f=blank();for(let i=0;i<N;i++){const c=fn(i%W,i/W|0,t,hsv,art,rnd)||[0,0,0];f[i]=b(c[0])<<16|b(c[1])<<8|b(c[2])}return f}};
 $('run').onclick=()=>{let next;try{next=compile($('src').value)}catch(e){stop();return say('Code error: '+e.message)}
- localStorage.src=$('src').value;play(66,next)};
+ localStorage.src=$('src').value;play(66,next);look.bg=TEMPLATES.find(d=>d.name===$('ex').value)?.bg};
 
 // ---- templates
 let chosen=null;
@@ -587,14 +628,24 @@ for(const d of TEMPLATES){d.next=d.code?compile(d.code):scroller(layout(d.text),
  const card=d.card=document.createElement('button');card.className='card';card.setAttribute('aria-pressed','false');
  d.thumb=document.createElement('canvas');d.thumb.width=180;d.thumb.height=60;card.append(d.thumb,d.name);box.append(card);
  card.onclick=()=>{for(const o of TEMPLATES)o.card.setAttribute('aria-pressed',o===d);chosen=d;$('chosen').textContent=d.name;$('edit').hidden=false;
-  if(d.text)playText(d.text,d.color,d.speed);else play(66,d.next)}}
+  if(d.text)playText(d.text,d.color,d.speed);else{play(66,d.next);look.bg=d.bg}}}
 function thumbs(){if(tab!=='tpl'||document.hidden)return;const t=performance.now()/1000;
  for(const d of TEMPLATES){const r=d.thumb.getBoundingClientRect();if(r.bottom<0||r.top>innerHeight)continue;
-  const k=d.thumb.getContext('2d'),f=d.next(t);k.fillStyle='#07080a';k.fillRect(0,0,180,60);
+  const k=d.thumb.getContext('2d'),f=d.text?d.next(t):withBg(d.next(t),d.bg,false);k.fillStyle='#07080a';k.fillRect(0,0,180,60);
   for(let i=0;i<N;i++)if(f[i]){k.fillStyle='#'+f[i].toString(16).padStart(6,'0');k.fillRect(i%W*5+.5,(i/W|0)*5+.5,4,4)}}}
 setInterval(thumbs,120);
 $('edit').onclick=()=>{if(chosen.text){$('text').value=chosen.text;$('tcol').value=chosen.color;$('tspeed').value=chosen.speed;$('tsize').value='normal';$('tmove').value='scroll';$('tmove').onchange();pick('textp')}
  else{$('ex').value=chosen.name;$('src').value=chosen.code;pick('code')}};
+
+// ---- background colour
+try{const s=JSON.parse(localStorage.background);if(/^#[0-9a-f]{6}$/.test(s.color)){$('bg').value=s.color;$('bgon').checked=!!s.on}}catch{}
+let bgTimer;
+function setBg(){try{localStorage.background=JSON.stringify({on:$('bgon').checked,color:$('bg').value})}catch{}
+ render();clearTimeout(bgTimer);
+ if(builtin)return say(saved||saving?'To change the background of a saved design, choose the design again and save it.':'Built-in designs can\u2019t have a background colour.');
+ if(player&&player.local)return say('Scrolling text can\u2019t have a background colour. Still text can.');
+ if(mine&&!look.off)bgTimer=setTimeout(()=>{if(!mine||builtin||look.off||player&&player.local)return;want=shown();pump()},250)}
+$('bgon').onchange=setBg;$('bg').oninput=()=>{$('bgon').checked=true;setBg()};
 
 // ---- the rest
 const built=type=>()=>{stop();mine=builtin=true;saved=false;alone(true);view=blank();render();tell({type,value:Math.max(0,Math.min(255,+$('num').value||0))})};
@@ -616,9 +667,9 @@ $('save').onclick=()=>{if(player&&player.local)return say('Scrolling text alread
  if(saving)return;
  if(builtin)return say(saved?'This is already saved in the glasses.':'Built-in designs already run on the glasses by themselves.');
  if(!online)return say('Connect the glasses first.');
- if(!player&&!view.some(v=>v))return say('Choose a design first.');
+ if(!player&&!shown().some(v=>v))return say('Choose a design first.');
  if(!warned){warned=true;return say('This replaces the DIY pictures stored in the glasses. Tap Save again to continue.')}
- const list=player?player.slides||slidesOf(player.next):[view.slice()],last=view;saving={player,view};stop();mine=builtin=true;alone(true);say('Saving to the glasses…');
+ const list=(player?player.slides||slidesOf(player.next):[view]).map(f=>look.off?f.slice():withBg(f)),last=list[0];saving={player,view,look};stop();mine=builtin=true;alone(true);say('Saving to the glasses…');
  tell({type:'slides',frames:list});play2(list);view=last};
 // preview of what the glasses are playing; nothing is sent
 function play2(list){player={every:500,start:performance.now(),preview:true,next:t=>list[Math.floor(t*2)%list.length]}}
@@ -633,7 +684,7 @@ if(DIRECT){if(BleLink.recall('alone')==='saved')mine=builtin=saved=true;
 $('link').onclick=async()=>{try{await ws.choose()}catch(e){if(e.name!=='NotFoundError')say('Could not connect: '+e.message);}};
 // a phone that goes to sleep stops sending animations, so keep the screen on while connected
 if(DIRECT){const awake=()=>{if(online&&!document.hidden)navigator.wakeLock?.request('screen').catch(()=>{})};document.addEventListener('visibilitychange',awake);setInterval(awake,20000)}
-$('fast').onchange=()=>tell({type:'fast',value:$('fast').checked});$('clear').onclick=()=>{stop();mine=true;builtin=saved=false;alone(false);view=blank();render();tell({type:'clear'})};
+$('fast').onchange=()=>tell({type:'fast',value:$('fast').checked});$('clear').onclick=()=>{stop();mine=true;builtin=saved=false;look={off:true};alone(false);view=blank();render();tell({type:'clear'})};
 let tab;function pick(t){tab=t;$('c').classList.toggle('drawing',t==='draw');for(const e of $('tabs').children){e.setAttribute('aria-selected',e.dataset.t===t);$(e.dataset.t).hidden=e.dataset.t!==t}}
 $('tabs').onclick=e=>{const t=e.target.dataset.t;if(t){pick(t);if(t==='draw')edit()}};
 $('fno').textContent=`Frame 1 of ${frames.length}`;view=frames[0].slice();pick('tpl');render();connect();
