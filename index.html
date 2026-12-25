@@ -25,7 +25,7 @@ textarea{width:100%;min-height:190px;font:14px/1.5 Consolas,monospace}#text{flex
 #phonebox img{width:190px;border-radius:8px;display:block}#phonebox>div{flex:1;min-width:240px}#phoneurl{word-break:break-all;user-select:all}#phonebox ol{margin:8px 0;padding-left:20px}
 @media(max-width:600px){main{padding:12px 12px 40px}header{margin-bottom:8px}button{min-height:44px}input,select,textarea{font-size:16px;max-width:100%}#text{flex-basis:100%}label{flex-wrap:wrap}}
 .links{display:flex;gap:8px}#pocket{position:fixed;inset:0;z-index:9;background:#000;color:#555;display:flex;align-items:flex-end;justify-content:center;text-align:center;padding:40px;touch-action:none;user-select:none;-webkit-user-select:none}
-#emojis{gap:6px}#emojis button{font-size:20px;padding:4px 10px;line-height:1.4}
+#emojis{gap:6px}#emojis button{padding:5px;background:#07080a}#emojis canvas{width:44px;height:44px;border-radius:4px}
 </style></head><body><main>
 <header><h1>Glasses control panel</h1><span id="status" role="status">Starting…</span><span class="links"><button class="go" id="again" hidden>Reconnect</button><button class="go" id="link" hidden>Connect glasses</button><button id="unlink" hidden>Disconnect</button></span></header>
 <canvas id="c" width="1080" height="360" aria-label="36 by 12 LED preview"></canvas>
@@ -260,6 +260,7 @@ return y < top ? [0, 0, 0] : y == top ? [200, 240, 255] : [0, 60, 255];`},
 // Emojis for the Text page: [emoji, name, 11-row picture, 5-row picture for small text]. They take the text's colour.
 const EMOJI = [
 ['❤️','heart','.##.....##./####...####/#####.#####/###########/###########/.#########./..#######../...#####.../....###..../.....#...../...........','.#.#./#####/#####/.###./..#..'],
+['👍','thumbs up','.....##..../.....###.../.....###.../....###..../##.########/##.#######./##.########/##.#######./##.#######./##..#####../...........','..#../..#../#.###/#.###/#.##.'],
 ['⭐','star','.....#...../.....#...../....###..../....###..../###########/.#########./..#######../..#######../.####.####./.##.....##./##.......##','..#../#####/.###./.###./#...#'],
 ['😀','smile','...#####.../..#######../.#########./###..#..###/###..#..###/###########/##.#####.##/###.###.###/.###...###./..#######../...#####...','.###./#.#.#/#####/#...#/.###.'],
 ['😎','cool','...#####.../..#######../.#########./#.........#/##...#...##/###.###.###/###########/###.###.###/.###...###./..#######../...#####...','.###./#####/#...#/#####/.###.'],
@@ -593,13 +594,14 @@ EMOJI.forEach(([,,big],n)=>{const rows=big.split('/');PICTURES[String.fromCharCo
 const encode=s=>{EMOJI.forEach(([e],n)=>{const bare=e.replace('\uFE0F','');s=s.replaceAll(bare+'\uFE0F',bare).replaceAll(bare,String.fromCharCode(0xE000+n))});return s};
 const trim=c=>{c=c.slice();while(c.length&&!c[0])c.shift();while(c.length&&!c.at(-1))c.pop();return c};
 // letters drawn by draw(), emojis from their own pictures, joined into one line
-function mixed(s,draw,space=4,picture=c=>PICTURES[c]){const out=[];
+const smallPicture=c=>tiny(c).map(v=>v<<3);
+function mixed(s,draw,space=4,picture=c=>PICTURES[c],gap=2){const out=[],end=Array(gap).fill(0);
  for(const part of s.split(/([\uE000-\uE0FF])/)){if(!part)continue;
-  if(MARK.test(part))out.push(...picture(part),0,0);
-  else{const word=part.trim();if(/^\s/.test(part))out.push(...Array(space).fill(0));if(word){out.push(...trim(draw(word)),0,0);if(/\s$/.test(part))out.push(...Array(space).fill(0))}}}
+  if(MARK.test(part))out.push(...picture(part),...end);
+  else{const word=part.trim();if(/^\s/.test(part))out.push(...Array(space).fill(0));if(word){out.push(...trim(draw(word)),...end);if(/\s$/.test(part))out.push(...Array(space).fill(0))}}}
  return trim(out)}
 function scrollColumns(s,size){s=encode(s);if(!MARK.test(s))return layout(s||' ',size);
- return mixed(s,w=>layout(w,size),4,size==='small'?c=>tiny(c).map(v=>v<<3):undefined)}
+ return mixed(s,w=>layout(w,size),4,size==='small'?smallPicture:undefined)}
 function playText(s,color,speed,size){want=null;const columns=scrollColumns(s,size);play(1000/speed,scroller(columns,hex(color),speed),true);
  say('Sending text…');lastText={type:'text',columns,color:color.slice(1),speed:speed*5};tell(lastText)}
 // ---- still text: the biggest lettering that shows the whole phrase at once
@@ -625,14 +627,15 @@ EMOJI.forEach(([,,,small],n)=>TINY[String.fromCharCode(0xE000+n)]=small);
 const LIMIT=35;
 const tall=cols=>cols.map(v=>{let o=v>>5&1;for(let b=4;b>=0;b--)o=o<<2|(v>>b&1)*3;return o<<1});
 // one line at full height, with full-size emojis where there is room
-const oneLine=(s,wide)=>{if(!MARK.test(s))return tall(tiny(s,wide));const c=mixed(s,w=>tall(tiny(w,wide)),2);return c.length<=LIMIT||tiny(s,wide).length>LIMIT?c:tall(tiny(s,wide))};
+const oneLine=(s,wide)=>{if(!MARK.test(s))return tall(tiny(s,wide));const line=(...how)=>mixed(s,w=>tall(tiny(w,wide)),2,...how);
+ for(const c of[line(),line(undefined,1)])if(c.length<=W)return c;return line(smallPicture,1)};
 const centre=cols=>Array(Math.max(0,(W-cols.length)>>1)).fill(0).concat(cols);
 const twoLines=(a,b)=>{a=centre(a);b=centre(b);return Array.from({length:W},(_,x)=>(a[x]||0)<<6|(b[x]||0))};
 function halves(words,wide){let best=null,size=LIMIT+1;
  for(let n=1;n<words.length;n++){const a=tiny(words.slice(0,n).join(' '),wide),b=tiny(words.slice(n).join(' '),wide),w=Math.max(a.length,b.length);if(w<size){size=w;best=[a,b]}}
  return best&&twoLines(...best)}
 function fitPhrase(s){const words=encode(s).trim().split(/\s+/).filter(Boolean),all=words.join(' ');if(!all)return[[]];
- const big=MARK.test(all)?mixed(all,w=>layout(w,'big'),3):layout(all,'big',34);if(big&&big.length<=W)return[centre(big)];
+ const big=MARK.test(all)?[2,1].map(gap=>mixed(all,w=>layout(w,'big'),3,undefined,gap)).find(c=>c.length<=W):layout(all,'big',34);if(big)return[centre(big)];
  let c=oneLine(all,true);if(c.length<=LIMIT)return[centre(c)];
  c=halves(words,true);if(c)return[c];
  c=oneLine(all,false);if(c.length<=LIMIT)return[centre(c)];
@@ -651,9 +654,13 @@ $('playt').onclick=()=>$('tmove').value==='still'?stillText($('text').value,$('t
  :playText($('text').value,$('tcol').value,+$('tspeed').value,$('tsize').value);
 $('text').onkeydown=e=>{if(e.key==='Enter')$('playt').click()};
 let caret=null;for(const e of['input','keyup','click','select'])$('text').addEventListener(e,()=>{caret=$('text').selectionStart});
-for(const [e,name] of EMOJI){const b=document.createElement('button');b.type='button';b.textContent=e;b.title=name;b.setAttribute('aria-label','Add '+name);$('emojis').append(b);
+for(const [e,name] of EMOJI){const b=document.createElement('button');b.type='button';b.title=name;b.setAttribute('aria-label','Add '+name);b.append(document.createElement('canvas'));$('emojis').append(b);
  b.onclick=()=>{const t=$('text'),at=caret===null?t.value.length:Math.min(caret,t.value.length);if(t.value.length+e.length>t.maxLength)return say('The text is full.');
   t.value=t.value.slice(0,at)+e+t.value.slice(at);caret=at+e.length}}
+// each button shows the emoji as the LEDs will, in the text colour
+function drawEmojis(){EMOJI.forEach(([,,big],n)=>{const c=$('emojis').children[n].firstChild,k=c.getContext('2d');c.width=c.height=88;
+  big.split('/').forEach((row,y)=>[...row].forEach((v,x)=>{k.fillStyle=v==='#'?$('tcol').value:'#1c2026';k.beginPath();k.arc(x*8+4,y*8+4,3.4,0,7);k.fill()}))})}
+$('tcol').addEventListener('input',drawEmojis);drawEmojis();
 $('tmove').onchange=()=>{$('speedl').hidden=$('sizel').hidden=$('tmove').value==='still'};
 
 // ---- code
@@ -703,7 +710,7 @@ function thumbs(){if(tab!=='tpl'||document.hidden)return;const t=performance.now
   const k=d.thumb.getContext('2d'),f=d.text?d.next(t):withBg(d.next(t),d.bg||null,false);k.fillStyle='#07080a';k.fillRect(0,0,180,60);
   for(let i=0;i<N;i++)if(f[i]){k.fillStyle='#'+f[i].toString(16).padStart(6,'0');k.fillRect(i%W*5+.5,(i/W|0)*5+.5,4,4)}}}
 setInterval(thumbs,120);
-$('edit').onclick=()=>{if(chosen.text){$('text').value=chosen.text;caret=null;$('tcol').value=chosen.color;$('tspeed').value=chosen.speed;$('tsize').value='normal';$('tmove').value='scroll';$('tmove').onchange();pick('textp')}
+$('edit').onclick=()=>{if(chosen.text){$('text').value=chosen.text;caret=null;$('tcol').value=chosen.color;drawEmojis();$('tspeed').value=chosen.speed;$('tsize').value='normal';$('tmove').value='scroll';$('tmove').onchange();pick('textp')}
  else{$('ex').value=chosen.name;$('src').value=chosen.code;pick('code')}};
 
 // ---- background colour
